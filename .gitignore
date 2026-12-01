@@ -78,8 +78,8 @@ desktop.ini
 *.crt
 
 # ── Generated Files ──────────────────────────────────────────
-services/fastapi/generated_pdfs/
-services/fastapi/uploads/
+services/generated_pdfs/
+services/uploads/
 
 # ── Internal Planning (not for production) ───────────────────
 

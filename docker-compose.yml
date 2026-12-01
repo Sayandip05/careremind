@@ -1,32 +1,49 @@
-version: '3.8'
-
-# ── CareRemind — Single Compose File ─────────────────────────────────────────
+# ── CareRemind — Docker Compose ──────────────────────────────────────────────
 #
-# Deployment target : Render (render.com)
-# Database          : Supabase (external PostgreSQL) — no postgres container
-# Cache / Queue     : Upstash Redis (external, TLS)  — no redis container
-# Frontend          : Vercel (static deploy)          — no nginx container
-# Scheduler         : APScheduler embedded inside FastAPI lifespan
+# Default stack (`docker compose up`):
+#   - frontend : React + Vite SPA served by Nginx on http://localhost:5173 (proxies /api -> api:8000)
+#   - api      : FastAPI + APScheduler on http://localhost:8000
+#   - worker   : Celery background worker (reminders, summaries, cleanup)
 #
-# Both services build from the SAME Dockerfile (services/fastapi).
-# Scale path: add more api replicas + PgBouncer for 2000+ concurrent doctors.
+# Optional self-contained local DB/Redis (`docker compose --profile local up`):
+#   - postgres : PostgreSQL 15
+#   - redis    : Redis 7
 
 services:
 
+  # ── React Frontend (Nginx + API reverse proxy) ───────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: /api/v1
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/nginx-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   # ── FastAPI (REST + WebSocket + APScheduler) ────────────────────────────────
   api:
-    build: ./services/fastapi
-    restart: always
+    build: ./services
+    restart: unless-stopped
     ports:
       - "8000:8000"
     env_file:
       - .env
     environment:
-      - ENVIRONMENT=production
-      # Gunicorn workers: set via WEB_CONCURRENCY env var on Render dashboard
-      # 4 workers × 15 DB connections = 60 pool connections → handles ~800 doctors
-      - DB_POOL_SIZE=15
-      - DB_MAX_OVERFLOW=15
+      - DB_POOL_SIZE=${DB_POOL_SIZE:-15}
+      - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-15}
+    volumes:
+      # Mount tests read-only so `make test` runs inside the container without bloating prod images
+      - ./services/tests:/app/tests:ro
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -36,8 +53,11 @@ services:
 
   # ── Celery Worker (background tasks: reminders, summaries, cleanup) ─────────
   worker:
-    build: ./services/fastapi   # Same image as api — no separate Dockerfile needed
-    restart: always
+    build: ./services
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
     command:
       - "celery"
       - "-A"
@@ -45,15 +65,48 @@ services:
       - "worker"
       - "--loglevel=info"
       - "-Q"
-      - "careremind"            # Consume only from the isolated queue
+      - "careremind"
       - "--concurrency=4"
-      - "--max-tasks-per-child=1000"   # Prevent memory leaks in long-running workers
+      - "--max-tasks-per-child=1000"
     env_file:
       - .env
-    environment:
-      - ENVIRONMENT=production
+    healthcheck:
+      test: ["CMD-SHELL", "grep -qa celery /proc/1/cmdline"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
-  # ── NOT included (external / separate deploy) ───────────────────────────────
-  # postgres  → Supabase  (set DATABASE_URL in .env / Render env vars)
-  # redis     → Upstash   (set REDIS_URL in .env / Render env vars)
-  # frontend  → Vercel    (cd frontend && vercel deploy)
+  # ── Optional Local Infrastructure (`docker compose --profile local up`) ─────
+  postgres:
+    image: postgres:15-alpine
+    profiles: ["local"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: careremind
+      POSTGRES_PASSWORD: careremind_dev_password
+      POSTGRES_DB: careremind
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U careremind"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["local"]
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
