@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { authApi } from '@/api/auth';
 import { clinicsApi } from '@/api/clinics';
 import { useAuthStore } from '@/store/authStore';
+import { useGuestMode } from '@/context/GuestModeContext';
+import { demoClinics } from '@/data/demoData';
 import {
   User, Bell, Shield, CheckCircle, Loader2,
   MapPin, Plus, Pencil, Trash2, X, Save, Building2,
@@ -244,6 +246,12 @@ function ClinicModal({ initial, onSave, onClose }: ClinicModalProps) {
 
 export default function Settings() {
   const { user, setUser } = useAuthStore();
+  const { isGuest, requireAuth } = useGuestMode();
+
+  // Notification preferences
+  const [whatsappRemindersEnabled, setWhatsappRemindersEnabled] = useState(true);
+  const [dailyPdfEnabled, setDailyPdfEnabled] = useState(true);
+  const [notifSaving, setNotifSaving] = useState(false);
 
   // Profile state
   const [profileEditing, setProfileEditing] = useState(false);
@@ -268,6 +276,18 @@ export default function Settings() {
 
   // ── Load profile ────────────────────────────────────────────────────────────
   useEffect(() => {
+    if (isGuest) {
+      const demo: ProfileForm = {
+        doctor_name: 'Dr. Demo Sharma',
+        clinic_name: 'CareRemind Demo Clinic',
+        specialty: 'general',
+        whatsapp_number: '+91 98765 43210',
+      };
+      setForm(demo);
+      setSavedForm(demo);
+      setProfileLoading(false);
+      return;
+    }
     authApi
       .getProfile()
       .then((res) => {
@@ -280,6 +300,8 @@ export default function Settings() {
         };
         setForm(loaded);
         setSavedForm(loaded);
+        setWhatsappRemindersEnabled(data.whatsapp_reminders_enabled ?? true);
+        setDailyPdfEnabled(data.daily_pdf_enabled ?? true);
       })
       .catch(() => {
         const fallback: ProfileForm = {
@@ -292,10 +314,15 @@ export default function Settings() {
         setSavedForm(fallback);
       })
       .finally(() => setProfileLoading(false));
-  }, []);
+  }, [isGuest]);
 
   // ── Load clinic locations ───────────────────────────────────────────────────
   const fetchClinics = async () => {
+    if (isGuest) {
+      setClinics(demoClinics);
+      setClinicsLoading(false);
+      return;
+    }
     setClinicsLoading(true);
     try {
       const res = await clinicsApi.list();
@@ -309,7 +336,23 @@ export default function Settings() {
 
   useEffect(() => {
     fetchClinics();
-  }, []);
+  }, [isGuest]);
+
+  const handleToggleNotif = (key: 'whatsapp_reminders_enabled' | 'daily_pdf_enabled', nextVal: boolean) => {
+    requireAuth(async () => {
+      if (key === 'whatsapp_reminders_enabled') setWhatsappRemindersEnabled(nextVal);
+      if (key === 'daily_pdf_enabled') setDailyPdfEnabled(nextVal);
+      setNotifSaving(true);
+      try {
+        await authApi.updateProfile({ [key]: nextVal });
+      } catch {
+        if (key === 'whatsapp_reminders_enabled') setWhatsappRemindersEnabled(!nextVal);
+        if (key === 'daily_pdf_enabled') setDailyPdfEnabled(!nextVal);
+      } finally {
+        setNotifSaving(false);
+      }
+    });
+  };
 
   // ── Profile handlers ────────────────────────────────────────────────────────
   const handleProfileChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
@@ -391,7 +434,7 @@ export default function Settings() {
             <SectionHeader icon={<User className="w-4 h-4" />} title="Clinic Profile" />
             {!profileEditing && (
               <button
-                onClick={() => setProfileEditing(true)}
+                onClick={() => requireAuth(() => setProfileEditing(true))}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-white hover:border-slate-300 transition-all"
               >
                 <Pencil className="w-3 h-3" />
@@ -499,7 +542,7 @@ export default function Settings() {
           <div className="flex items-center justify-between pr-4 border-b border-slate-100 bg-slate-50">
             <SectionHeader icon={<MapPin className="w-4 h-4" />} title="Clinic Locations" />
             <button
-              onClick={() => setClinicModal({ open: true, editing: null })}
+              onClick={() => requireAuth(() => setClinicModal({ open: true, editing: null }))}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors"
             >
               <Plus className="w-3 h-3" />
@@ -552,14 +595,14 @@ export default function Settings() {
 
                     <div className="flex items-center gap-1 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                       <button
-                        onClick={() => setClinicModal({ open: true, editing: clinic })}
+                        onClick={() => requireAuth(() => setClinicModal({ open: true, editing: clinic }))}
                         className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition-colors"
                         title="Edit clinic"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() => handleClinicDelete(clinic.id)}
+                        onClick={() => requireAuth(() => handleClinicDelete(clinic.id))}
                         disabled={deletingId === clinic.id}
                         className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
                         title="Remove clinic"
@@ -582,16 +625,16 @@ export default function Settings() {
           <div className="p-6 space-y-4">
             {[
               {
-                id: 'notif_whatsapp',
+                id: 'whatsapp_reminders_enabled' as const,
                 label: 'WhatsApp reminders',
                 description: 'Send patient appointment reminders via WhatsApp',
-                defaultChecked: true,
+                checked: whatsappRemindersEnabled,
               },
               {
-                id: 'notif_daily_pdf',
+                id: 'daily_pdf_enabled' as const,
                 label: 'Daily schedule PDF',
                 description: "Receive tomorrow's patient schedule at midnight on WhatsApp",
-                defaultChecked: true,
+                checked: dailyPdfEnabled,
               },
             ].map((pref) => (
               <div key={pref.id} className="flex items-start justify-between gap-4">
@@ -600,7 +643,13 @@ export default function Settings() {
                   <p className="text-xs text-slate-400 mt-0.5">{pref.description}</p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
-                  <input type="checkbox" defaultChecked={pref.defaultChecked} className="sr-only peer" />
+                  <input
+                    type="checkbox"
+                    checked={pref.checked}
+                    disabled={notifSaving}
+                    onChange={(e) => handleToggleNotif(pref.id, e.target.checked)}
+                    className="sr-only peer"
+                  />
                   <div className="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:bg-slate-900 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
                 </label>
               </div>

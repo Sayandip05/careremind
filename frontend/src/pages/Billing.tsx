@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { billingApi } from '@/api/billing';
+import { useGuestMode } from '@/context/GuestModeContext';
 import { CreditCard, CheckCircle, Clock, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface Payment {
@@ -49,6 +50,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.
 };
 
 export default function Billing() {
+  const { isGuest } = useGuestMode();
   const [subscription, setSubscription] = useState<SubscriptionStatus | null>(null);
   const [payments, setPayments] = useState<PaginatedPayments | null>(null);
   const [page, setPage] = useState(1);
@@ -56,19 +58,45 @@ export default function Billing() {
   const [subLoading, setSubLoading] = useState(true);
 
   useEffect(() => {
+    if (isGuest) {
+      setSubscription({
+        plan: 'pro',
+        is_active: true,
+        trial_ends_at: new Date(Date.now() + 86_400_000 * 14).toISOString(),
+      });
+      setSubLoading(false);
+      return;
+    }
     billingApi.getStatus()
       .then((res) => setSubscription(res.data))
       .catch(() => {})
       .finally(() => setSubLoading(false));
-  }, []);
+  }, [isGuest]);
 
   useEffect(() => {
+    if (isGuest) {
+      setPayments({
+        data: [
+          {
+            id: 'demo-pay-1',
+            amount: 199900,
+            currency: 'INR',
+            status: 'captured',
+            description: 'CareRemind Pro Monthly Plan (Demo)',
+            created_at: new Date().toISOString(),
+          },
+        ],
+        pagination: { page: 1, per_page: 10, total: 1, total_pages: 1 },
+      });
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     billingApi.getHistory(page, 10)
       .then((res) => setPayments(res.data))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [page]);
+  }, [page, isGuest]);
 
   const formatAmount = (amount: number, currency = 'INR') => {
     return new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(amount / 100);

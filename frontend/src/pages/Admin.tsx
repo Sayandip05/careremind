@@ -23,21 +23,37 @@ export default function Admin() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [stats, setStats] = useState<PlatformStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [forbidden, setForbidden] = useState(false);
 
   useEffect(() => {
     Promise.all([
-      client.get('/admin/tenants').catch(() => ({ data: [] })),
-      client.get('/admin/stats').catch(() => ({ data: null })),
-    ]).then(([tenantsRes, statsRes]) => {
-      setTenants(Array.isArray(tenantsRes.data) ? tenantsRes.data : []);
-      setStats(statsRes.data);
-    }).finally(() => setLoading(false));
+      client.get('/admin/tenants'),
+      client.get('/admin/stats'),
+    ])
+      .then(([tenantsRes, statsRes]) => {
+        setTenants(Array.isArray(tenantsRes.data) ? tenantsRes.data : []);
+        setStats(statsRes.data);
+      })
+      .catch((err) => {
+        if (err?.response?.status === 403) {
+          setForbidden(true);
+        }
+      })
+      .finally(() => setLoading(false));
   }, []);
 
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-600 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (forbidden) {
+    return (
+      <div className="bg-amber-50 border border-amber-200 rounded-xl p-6 text-sm text-amber-800">
+        Admin access is restricted. Add your email to <code className="font-mono">ADMIN_EMAILS</code> in environment configuration to view platform-wide metrics.
       </div>
     );
   }

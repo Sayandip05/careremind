@@ -102,3 +102,24 @@ export const demoReminders = [
   { id: 'r5', reminder_number: 308, channel: 'whatsapp', status: 'Sent', scheduled_at: new Date(Date.now() - 86_400_000).toISOString(), sent_at: new Date(Date.now() - 86_390_000).toISOString(), error_log: null },
   { id: 'r6', reminder_number: 307, channel: 'whatsapp', status: 'Sent', scheduled_at: new Date(Date.now() - 90_000_000).toISOString(), sent_at: new Date(Date.now() - 89_990_000).toISOString(), error_log: null },
 ];
+
+export const demoPatients = [
+  { id: 'p1', name: 'Rajesh Kumar', preferred_channel: 'whatsapp', has_whatsapp: true, language_preference: 'english', is_optout: false, created_at: new Date(Date.now() - 86_400_000 * 5).toISOString() },
+  { id: 'p2', name: 'Priya Singh', preferred_channel: 'whatsapp', has_whatsapp: true, language_preference: 'hindi', is_optout: false, created_at: new Date(Date.now() - 86_400_000 * 4).toISOString() },
+  { id: 'p3', name: 'Amit Sharma', preferred_channel: 'whatsapp', has_whatsapp: true, language_preference: 'english', is_optout: false, created_at: new Date(Date.now() - 86_400_000 * 3).toISOString() },
+  { id: 'p4', name: 'Neha Gupta', preferred_channel: 'whatsapp', has_whatsapp: true, language_preference: 'bengali', is_optout: false, created_at: new Date(Date.now() - 86_400_000 * 2).toISOString() },
+  { id: 'p5', name: 'Mohan Roy', preferred_channel: 'whatsapp', has_whatsapp: false, language_preference: 'hindi', is_optout: true, created_at: new Date(Date.now() - 86_400_000).toISOString() },
+];
+
+export const demoClinics = [
+  {
+    id: 'demo-loc-1',
+    clinic_name: 'CareRemind Demo Clinic - Main',
+    address_line: 'Sector 5, Salt Lake',
+    city: 'Kolkata',
+    pincode: '700091',
+    state: 'West Bengal',
+    phone: '+91 98765 43210',
+    is_active: true,
+  },
+];

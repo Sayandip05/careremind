@@ -28,6 +28,8 @@ export const authApi = {
     clinic_name?: string;
     specialty?: string;
     whatsapp_number?: string;
+    whatsapp_reminders_enabled?: boolean;
+    daily_pdf_enabled?: boolean;
   }) => client.patch('/auth/me', data),
 };
 
