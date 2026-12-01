@@ -13,6 +13,7 @@ export const clinicsApi = {
     address_line: string;
     city: string;
     pincode: string;
+    state?: string;
     phone?: string;
   }) => client.post('/clinics', data),
 

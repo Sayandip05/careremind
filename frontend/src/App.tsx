@@ -4,6 +4,7 @@ import Login from '@/pages/Login';
 import Dashboard from '@/pages/Dashboard';
 import Upload from '@/pages/Upload';
 import Patients from '@/pages/Patients';
+import Bookings from '@/pages/Bookings';
 import Reminders from '@/pages/Reminders';
 import Admin from '@/pages/Admin';
 import Settings from '@/pages/Settings';
@@ -46,7 +47,7 @@ export default function App() {
           {/* Public routes */}
           <Route path="/" element={!isAuthenticated ? <Landing /> : <Navigate to="/dashboard" replace />} />
           <Route path="/login" element={isAuthenticated ? <Navigate to="/dashboard" replace /> : <Login />} />
-          <Route path="/onboarding" element={isAuthenticated ? <Navigate to="/dashboard" replace /> : <Onboarding />} />
+          <Route path="/onboarding" element={<Onboarding />} />
 
           {/*
             Semi-open routes — accessible to both authenticated users and guests.
@@ -56,6 +57,7 @@ export default function App() {
           <Route element={<DemoRoute><Layout /></DemoRoute>}>
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/patients" element={<Patients />} />
+            <Route path="/bookings" element={<Bookings />} />
             <Route path="/reminders" element={<Reminders />} />
             <Route path="/upload" element={<Upload />} />
             <Route path="/settings" element={<Settings />} />
