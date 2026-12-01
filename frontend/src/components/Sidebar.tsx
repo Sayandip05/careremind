@@ -12,12 +12,14 @@ import {
   CreditCard,
   CalendarCheck,
   UserPlus,
+  Users,
 } from 'lucide-react';
 
 const navItems = [
   { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { path: '/upload',    label: 'Upload',     icon: Upload },
-  { path: '/patients',  label: 'Bookings',   icon: CalendarCheck },
+  { path: '/patients',  label: 'Patients',   icon: Users },
+  { path: '/bookings',  label: 'Bookings',   icon: CalendarCheck },
   { path: '/reminders', label: 'Reminders',  icon: Bell },
   { path: '/billing',   label: 'Billing',    icon: CreditCard },
   { path: '/settings',  label: 'Settings',   icon: Settings },

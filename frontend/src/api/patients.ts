@@ -9,11 +9,12 @@ export const patientsApi = {
   create: (data: {
     name: string;
     phone: string;
-    age?: number;
-    gender?: string;
-    language?: string;
+    preferred_channel?: string;
+    language_preference?: string;
   }) => client.post('/patients', data),
 
   update: (id: string, data: Record<string, unknown>) =>
     client.patch(`/patients/${id}`, data),
+
+  delete: (id: string) => client.delete(`/patients/${id}`),
 };

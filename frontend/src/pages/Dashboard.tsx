@@ -96,6 +96,12 @@ export default function Dashboard() {
             View patients
           </button>
           <button
+            onClick={() => navigate('/bookings')}
+            className="px-4 py-2 text-sm font-medium border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors"
+          >
+            Bookings
+          </button>
+          <button
             onClick={() => navigate('/reminders')}
             className="px-4 py-2 text-sm font-medium border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors"
           >
