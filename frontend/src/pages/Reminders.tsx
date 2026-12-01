@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { remindersApi } from '@/api/reminders';
 import { useGuestMode } from '@/context/GuestModeContext';
 import { demoReminders } from '@/data/demoData';
-import { MessageSquare, Smartphone } from 'lucide-react';
+import { MessageSquare, Smartphone, RotateCw, Loader2 } from 'lucide-react';
 
 interface Reminder {
   id: string;
@@ -17,16 +17,16 @@ interface Reminder {
 const filters = ['All', 'Pending', 'Sent', 'Failed', 'Optout'];
 
 export default function Reminders() {
-  const { isGuest } = useGuestMode();
+  const { isGuest, requireAuth } = useGuestMode();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState('All');
   const [loading, setLoading] = useState(true);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadReminders = () => {
     if (isGuest) {
-      // Filter demo reminders by status for guests
       const filtered = filter === 'All'
         ? demoReminders
         : demoReminders.filter((r) => r.status === filter);
@@ -40,7 +40,23 @@ export default function Reminders() {
       .then((res) => { setReminders(res.data.reminders); setTotal(res.data.total); })
       .catch(() => {})
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadReminders();
   }, [page, filter, isGuest]);
+
+  const handleRetry = (id: string) => {
+    requireAuth(async () => {
+      setRetryingId(id);
+      try {
+        await remindersApi.retry(id);
+        loadReminders();
+      } finally {
+        setRetryingId(null);
+      }
+    });
+  };
 
   const totalPages = Math.ceil(total / 20);
 
@@ -86,14 +102,30 @@ export default function Reminders() {
                   {r.error_log && <p className="text-xs text-red-500 mt-0.5">{r.error_log}</p>}
                 </div>
               </div>
-              <span className={`text-xs px-2 py-0.5 rounded font-medium ${
-                r.status === 'Sent' ? 'bg-green-50 text-green-700' :
-                r.status === 'Failed' ? 'bg-red-50 text-red-600' :
-                r.status === 'Pending' ? 'bg-amber-50 text-amber-700' :
-                'bg-slate-100 text-slate-500'
-              }`}>
-                {r.status}
-              </span>
+              <div className="flex items-center gap-2">
+                {r.status === 'Failed' && (
+                  <button
+                    onClick={() => handleRetry(r.id)}
+                    disabled={retryingId === r.id}
+                    className="inline-flex items-center gap-1 text-xs px-2.5 py-1 border border-slate-200 rounded-md text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    {retryingId === r.id ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RotateCw className="w-3 h-3" />
+                    )}
+                    Retry
+                  </button>
+                )}
+                <span className={`text-xs px-2 py-0.5 rounded font-medium ${
+                  r.status === 'Sent' ? 'bg-green-50 text-green-700' :
+                  r.status === 'Failed' ? 'bg-red-50 text-red-600' :
+                  r.status === 'Pending' ? 'bg-amber-50 text-amber-700' :
+                  'bg-slate-100 text-slate-500'
+                }`}>
+                  {r.status}
+                </span>
+              </div>
             </div>
           ))}
         </div>

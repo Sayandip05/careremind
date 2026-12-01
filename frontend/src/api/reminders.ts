@@ -6,4 +6,6 @@ export const remindersApi = {
     if (status) url += `&status=${status}`;
     return client.get(url);
   },
+
+  retry: (id: string) => client.post(`/reminders/${id}/retry`),
 };
