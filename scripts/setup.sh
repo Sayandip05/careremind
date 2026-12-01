@@ -53,7 +53,7 @@ echo ""
 
 # Install backend dependencies
 echo "📦 Installing backend dependencies..."
-cd services/fastapi
+cd services
 if [ ! -d "venv" ]; then
     echo "Creating virtual environment..."
     python3 -m venv venv
@@ -80,7 +80,7 @@ echo -e "${GREEN}✅ Database seeded${NC}"
 echo ""
 
 # Install frontend dependencies (optional)
-cd ../../frontend
+cd ../frontend
 if command -v npm &> /dev/null; then
     echo "📦 Installing frontend dependencies..."
     npm install
@@ -97,12 +97,12 @@ echo ""
 echo "🚀 To start the application:"
 echo ""
 echo "Backend:"
-echo "  cd services/fastapi"
+echo "  cd services"
 echo "  source venv/bin/activate  # or . venv/Scripts/activate on Windows"
 echo "  uvicorn app.main:app --reload"
 echo ""
 echo "Scheduler (separate terminal):"
-echo "  cd services/fastapi"
+echo "  cd services"
 echo "  source venv/bin/activate"
 echo "  python -m app.scheduler.main"
 echo ""

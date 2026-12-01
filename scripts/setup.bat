@@ -29,7 +29,7 @@ echo.
 
 REM Install backend dependencies
 echo 📦 Installing backend dependencies...
-cd services\fastapi
+cd services
 if not exist venv (
     echo Creating virtual environment...
     python -m venv venv
@@ -56,7 +56,7 @@ echo ✅ Database seeded
 echo.
 
 REM Install frontend dependencies
-cd ..\..\frontend
+cd ..\frontend
 where npm >nul 2>&1
 if not errorlevel 1 (
     echo 📦 Installing frontend dependencies...
@@ -74,12 +74,12 @@ echo.
 echo 🚀 To start the application:
 echo.
 echo Backend:
-echo   cd services\fastapi
+echo   cd services
 echo   venv\Scripts\activate.bat
 echo   uvicorn app.main:app --reload
 echo.
 echo Scheduler (separate terminal):
-echo   cd services\fastapi
+echo   cd services
 echo   venv\Scripts\activate.bat
 echo   python -m app.scheduler.main
 echo.
