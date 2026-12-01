@@ -1,330 +1,326 @@
-# CareRemind 🏥
+# CareRemind
 
-**AI-powered appointment reminder system for Indian doctors via WhatsApp & SMS**
+**AI-powered, multi-tenant appointment reminder, register OCR, and clinic booking platform for Indian doctors via WhatsApp.**
 
----
-
-## Problem It Solves
-
-Indian doctors face **30-40% no-show rates** due to patients forgetting appointments. CareRemind automates personalized reminders via WhatsApp/SMS, reducing no-shows and improving clinic efficiency. Doctors can upload patient data via Excel, photos (OCR), or WhatsApp, and the system handles everything automatically.
+CareRemind automates patient follow-up reminders and appointment scheduling for clinics. Doctors can ingest patient registers via **Excel spreadsheets**, **handwritten register photos (Vision OCR with human-in-the-loop review)**, or **direct WhatsApp uploads**, while patients receive multilingual reminders and book clinic slots with Razorpay payments and automated daily PDF schedules.
 
 ---
 
-## 🚀 Live Demo
+## System Architecture
 
-**Frontend**: [https://careremind.vercel.app](https://careremind.vercel.app)  
-**API Docs**: [https://careremind-api.onrender.com/docs](https://careremind-api.onrender.com/docs)
+CareRemind follows a **Modular Monolith** architecture: a single unified Python backend (`services/`) serves both the FastAPI REST/scheduler process and Celery background workers, paired with a React + TypeScript SPA (`frontend/`) served behind Nginx in Docker (or Vercel + Render in cloud deployments).
 
----
+```mermaid
+flowchart TB
+    Client["Doctor / Patient Browser"] -->|HTTP :5173| Nginx["Frontend Container (Nginx + React 19 SPA)"]
+    Nginx -->|"Static Assets & SPA Routes"| SPA["Vite Build (Tailwind + Zustand)"]
+    Nginx -->|"/api/* & /health Proxy"| API["API Container (FastAPI + Gunicorn + APScheduler :8000)"]
 
-## 📸 Screenshots
+    API -->|"Async ORM (asyncpg)"| PG[("PostgreSQL / Supabase")]
+    API -->|"Cache & Distributed Locks"| Redis[("Redis / Upstash TLS")]
+    API -->|"Enqueue Tasks (-Q careremind)"| Redis
+    Redis -->|"Consume Tasks"| Worker["Worker Container (Celery 5.3)"]
+    Worker -->|"Read/Write Records"| PG
 
-> *Add screenshot or demo GIF here*
-
----
-
-## 🛠️ Tech Stack
-
-**Backend**:
-- FastAPI (Python 3.11+)
-- PostgreSQL (Supabase)
-- Redis (Upstash)
-- Celery (Background jobs)
-- LangGraph (AI workflows)
-
-**Frontend**:
-- React + TypeScript
-- Vite
-- TailwindCSS
-- Zustand (State management)
-
-**AI & Integrations**:
-- OpenAI GPT-4o Mini (OCR)
-- NVIDIA NIM (Vision)
-- WhatsApp Business API (Meta)
-- Fast2SMS (Fallback)
-- Razorpay (Payments)
-
-**Infrastructure**:
-- Docker + Docker Compose
-- Render (Backend hosting)
-- Vercel (Frontend hosting)
-- Supabase (Database + Storage)
-- Caddy (Reverse proxy)
-
----
-
-## ✨ Key Features
-
-- 📤 **3 Upload Options**: Dashboard (Excel/Photo) or WhatsApp (send photos directly)
-- 🤖 **AI-Powered OCR**: Extract patient data from handwritten registers using GPT-4o Mini
-- 📱 **Smart Reminders**: Specialty-based timing (7-day, 30-day follow-ups) via WhatsApp/SMS
-- 📅 **Online Booking**: Patients book appointments via web link with Razorpay payment
-- 🏥 **Multi-Clinic Support**: Doctors can manage multiple clinic locations
-- 🔒 **Security First**: AES-256 encryption, Argon2 password hashing, JWT authentication
-- 📊 **Real-Time Dashboard**: Track reminders, bookings, and patient stats
-- 🔄 **Auto-Retry**: Failed reminders automatically retry with exponential backoff
-
----
-
-## 🚀 Quick Local Setup
-
-### Prerequisites
-- Python 3.11+
-- Node.js 18+
-- Docker & Docker Compose (optional)
-- PostgreSQL (or use Supabase)
-- Redis (or use Upstash)
-
-### Option 1: Docker (Recommended)
-
-```bash
-# Clone repository
-git clone https://github.com/yourusername/careremind.git
-cd careremind
-
-# Copy environment file
-cp .env.example .env
-# Edit .env with your credentials (Supabase, Redis, etc.)
-
-# Start all services
-docker-compose up
-
-# Run migrations (in another terminal)
-docker-compose exec api alembic upgrade head
-
-# Access services
-# Frontend: http://localhost:5173
-# Backend: http://localhost:8000
-# API Docs: http://localhost:8000/docs
+    API -->|"Vision OCR & LLM"| AI["NVIDIA NIM / OpenAI / Groq"]
+    API -->|"Payments & Webhooks"| Razorpay["Razorpay API"]
+    API -->|"Storage Fallback / Uploads"| Storage["Supabase Storage / Local Disk"]
+    Worker -->|"WhatsApp Delivery"| Meta["Meta WhatsApp Cloud API"]
 ```
 
-### Option 2: Manual Setup
+---
 
-**Backend**:
+## How the Codebase Works (Code Theory & Design)
+
+### 1. Request Lifecycle & Middleware Stack (`services/app/main.py`)
+
+Every HTTP request passes through an ordered ASGI middleware pipeline before reaching feature routers under `/api/v1/*`:
+
+1. **`TimeoutMiddleware`** — Enforces per-route request timeouts (`REQUEST_TIMEOUT_DEFAULT=60s`, `REQUEST_TIMEOUT_UPLOAD=120s`, `REQUEST_TIMEOUT_HEALTH=5s`).
+2. **`ErrorHandlerMiddleware`** — Catches unhandled exceptions cleanly and suppresses internal traces in production (`ENVIRONMENT=production`).
+3. **`AuthMiddleware`** — Tracks request timing and skips auth noise on public paths (`/health`, `/docs`, `/api/v1/auth/*`, `/api/v1/webhooks/*`, `/api/v1/contact`).
+4. **`TenantContextMiddleware`** — Attaches tenant context metadata for downstream request scoping.
+5. **`RateLimiterMiddleware`** — Protects endpoints from abuse using SlowAPI (bypassed cleanly in `TESTING=true`).
+6. **`SecurityHeadersMiddleware`** — Injects `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`, and HSTS headers.
+7. **`AuditLogger`** — Records API activity into the `audit_logs` table.
+8. **`CORSMiddleware`** — Parses `CORS_ORIGINS` for cross-origin browser requests.
+
+During application startup (`lifespan`), FastAPI initializes a shared `httpx.AsyncClient` connection pool injected into the WhatsApp, Razorpay, OpenAI, and NVIDIA integration clients, starts an embedded `AsyncIOScheduler` with 6 background jobs, and registers `SIGTERM`/`SIGINT` handlers to drain the scheduler, HTTP pool, Redis client, and SQLAlchemy engine on shutdown.
+
+---
+
+### 2. Multi-Tenant Security & PII Encryption (`services/app/core/security.py`)
+
+Patient privacy and tenant isolation are enforced at both the API and storage layers:
+
+- **Password Hashing**: Uses Argon2 via `pwdlib.PasswordHash.recommended()`.
+- **Stateless Auth**: Issues HS256 JWTs (`sub` = `tenant_id`, `email`, 24-hour expiry). Standard endpoints use `get_current_tenant` (`Authorization: Bearer <token>`), while browser file-download links (`/api/v1/booking/download-pdf`) use `get_current_tenant_flexible` so anchor downloads can pass `?token=<jwt>`.
+- **Fernet Encryption + Deterministic HMAC Deduplication**:
+  - Patient phone numbers and appointment clinical notes (`notes_encrypted`) are encrypted using **Fernet** (`FIELD_ENCRYPTION_KEY`) before hitting the database.
+  - Because Fernet is non-deterministic (salted per encryption), `EncryptionService.hash_phone()` computes a deterministic **HMAC-SHA256** digest (`phone_hash`) using `FIELD_ENCRYPTION_KEY`. This allows duplicate detection per `(tenant_id, phone_hash)` without storing or querying plaintext phone numbers.
+- **IDOR Protection**: Feature services (`patients`, `appointments`, `clinics`, `booking`) verify `record.tenant_id == current_tenant.id` before returning, modifying, or deleting any resource.
+
+---
+
+### 3. LangGraph AI Pipelines (`services/app/agents/`)
+
+CareRemind models its multi-step AI and notification workflows as compiled **LangGraph** state machines (`StateGraph`) with optional **LangSmith** tracing (`app/core/langsmith.py`):
+
+#### A. Ingestion & Human-in-the-Loop (HITL) Pipeline (`graphs/ingestion.py`)
+
+```mermaid
+flowchart LR
+    Start(["Upload Request"]) --> HashCheck{"SHA-256 seen in 24h?"}
+    HashCheck -->|"Yes (Cached)"| ReturnCached(["Return Cached / Already Processed"])
+    HashCheck -->|"No"| Route{"_route_by_file_type"}
+
+    Route -->|"excel"| Excel["extract_excel_node (ExcelAgent)"]
+    Route -->|"photo (Step 1)"| OCR["OcrAgent (NVIDIA / OpenAI VLM)"]
+    OCR --> Review["Save UploadLog (PENDING_REVIEW) -> Doctor Edits Table"]
+    Review -->|"POST /upload/photo/confirm (Step 2)"| Route
+    Route -->|"extracted_rows pre-injected"| Dedup["deduplicate_node"]
+
+    Excel --> Dedup
+    Dedup --> Persist["save_to_db_node (Encrypt + Save + Schedule)"]
+    Persist --> Done(["END"])
+```
+
+- **Idempotency**: `upload/router.py` computes a SHA-256 hash (`file_hash`) of uploaded bytes and checks `UploadLog` over a 24-hour window (`_DEDUP_WINDOW_HOURS`) so duplicate register photos or Excel sheets are not re-processed.
+- **Excel Path (Automatic)**: `POST /api/v1/upload/excel` runs `Orchestrator.process("excel", ...)` end-to-end (`extract_excel` → `deduplicate` → `save_to_db`).
+- **Photo Path (Human-in-the-Loop)**:
+  1. `POST /api/v1/upload/photo` calls `OcrAgent` (NVIDIA NIM Vision / OpenAI GPT-4o Mini), stores extracted JSON rows in `UploadLog` with `status=PENDING_REVIEW`, and returns them to the UI without writing patients yet.
+  2. The doctor reviews, edits, or removes rows in the frontend table (including bulk visit date assignment) and submits `POST /api/v1/upload/photo/confirm`.
+  3. The confirm endpoint invokes `ingestion_graph` with `extracted_rows` pre-injected into `IngestionState`, so `_route_by_file_type` bypasses extraction and jumps directly to `deduplicate` → `save_to_db`.
+
+#### B. Scheduling & Notification Pipelines (`graphs/scheduling.py`, `graphs/notification.py`)
+
+```mermaid
+flowchart LR
+    subgraph Scheduling ["Scheduling Graph"]
+        S1["resolve_specialty_node"] -->|"timings present"| S2["create_reminders_node"]
+        S1 -->|"no timings"| S_END(["END"])
+        S2 --> S_END
+    end
+
+    subgraph Notification ["Notification Graph"]
+        N1["load_context_node"] -->|"ok"| N2["check_optout_node"]
+        N2 -->|"active"| N3["decrypt_phone_node"]
+        N3 -->|"decrypted"| N4["generate_message_node"]
+        N4 --> N5["try_whatsapp_node"]
+        N5 --> N_END(["END"])
+    end
+```
+
+- **Specialty Registry (`app/specialty/`)**: Maps specialties (`general`, `dental`, `eye`, `orthopedic`, `pediatric`, `skin`, `diagnosis`) to follow-up timing rules and tone, with `CustomSpecialty` preserving any free-text specialty entered during signup.
+- **Multilingual Templates (`app/languages/`)**: Generates localized reminder content across `english`, `hindi`, `tamil`, `marathi`, and `bengali`, with optional LLM enhancement (Groq / OpenAI) and automatic template fallback when API keys are omitted.
+- **Opt-Out Enforcement**: Inbound `STOP` / opt-out messages via `POST /api/v1/webhooks/whatsapp` mark `patient.is_optout = True`, and `check_optout_node` halts delivery for opted-out patients.
+
+---
+
+### 4. Booking Concurrency, Daily PDFs & Background Jobs
+
+```mermaid
+sequenceDiagram
+    participant P as Patient / Client
+    participant API as FastAPI (/api/v1/booking)
+    participant DB as PostgreSQL
+    participant RP as Razorpay
+    participant PDF as ReportLab PDF
+
+    P->>API: GET /slots (clinic_location_id, booking_date >= tomorrow)
+    API->>DB: Query active reserved/confirmed slots (9 AM - 5 PM, 30m)
+    API-->>P: Available slots
+    P->>API: POST /reserve (10-min temporary hold)
+    API->>DB: Insert Booking (status=reserved, expires_at=+10m)
+    API->>RP: Create Razorpay Order
+    API-->>P: order_id + reservation countdown
+    P->>API: POST /confirm (payment signature)
+    API->>RP: Verify HMAC signature
+    API->>DB: Mark status=confirmed & assign serial_number
+    API->>PDF: Generate patient bill PDF
+    API-->>P: Confirmation + serial # + bill URL
+```
+
+- **Double-Booking Prevention**: `bookings` enforces a partial unique index (`idx_unique_active_slot`) on `(clinic_location_id, booking_date, slot_time)` where `status IN ('reserved', 'confirmed')`.
+- **APScheduler + Redis Distributed Locking (`app/scheduler/jobs.py`)**:
+  - `generate_daily_schedules_job` (12:00 AM IST): Assigns serial numbers, generates daily schedule PDFs with online bookings + walk-in slots (`ReportLab`), and sends them to the doctor's WhatsApp.
+  - `cleanup_expired_reservations_job` (every 5 min): Releases expired `reserved` holds after 10 minutes.
+  - Task dispatchers at 9:00 AM, 9:30 AM, 11:00 AM, and 12:00 AM IST enqueue Celery jobs onto the isolated `careremind` queue.
+  - `distributed_lock` uses Redis `SET NX EX` with a Lua release script so multi-replica API deployments never run the same cron twice (failing open if Redis is temporarily unreachable).
+
+---
+
+### 5. Frontend Architecture (`frontend/src/`)
+
+- **Guest Preview Sandbox (`context/GuestModeContext.tsx`)**: Unauthenticated visitors can browse `/dashboard`, `/patients` (Online Bookings), `/reminders`, `/upload`, `/settings`, and `/billing` using sample data (`data/demoData.ts`) with a sticky `GuestBanner`. Any mutating action calls `requireAuth()`, prompting `GuestAuthModal`.
+- **Onboarding Wizard (`pages/Onboarding.tsx`)**: 3-step setup flow (Doctor/Clinic Profile → Primary Clinic Location → Quick Start to Upload/Dashboard).
+- **Live Bookings & On-Demand PDF (`pages/Patients.tsx`)**: Auto-refreshes every 30 seconds, filters by date/clinic, and streams daily PDFs from `/api/v1/booking/download-pdf`.
+- **Multi-Clinic Settings & Admin (`pages/Settings.tsx`, `pages/Admin.tsx`)**: Full clinic location CRUD, profile updates, and platform admin metrics (`/api/v1/admin/stats` & `/api/v1/admin/tenants`).
+- **Nginx Reverse Proxy (`frontend/nginx.conf`)**: In Docker, Nginx serves the built Vite bundle on port `5173` and proxies `/api/` and `/health` directly to `http://api:8000`, eliminating CORS friction and supporting 25 MB register photo uploads.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Backend API** | FastAPI `0.109`, Python `3.11`, SQLAlchemy `2.0` (async), Pydantic `v2`, Alembic, Gunicorn + Uvicorn |
+| **AI & Agents** | LangGraph, LangChain Core, LangSmith, NVIDIA NIM Vision, OpenAI GPT-4o Mini, Groq |
+| **Background & Scheduling** | Celery `5.3` (`kombu`), Redis (`redis-py` / Upstash TLS), APScheduler `3.10` |
+| **Frontend** | React `19`, TypeScript, Vite `6`, Tailwind CSS `v4`, Zustand, Axios, React Router `6`, Lucide |
+| **Integrations & Docs** | Meta WhatsApp Cloud API, Razorpay, ReportLab (PDF), `aiosmtplib`, Supabase Storage |
+| **Containers & CI** | Docker, Docker Compose, Nginx `1.27`, GitHub Actions (`pytest` + `ruff`), Render & Vercel |
+
+---
+
+## Project Structure
+
+```text
+careremind/
+├── docker-compose.yml            # Orchestrates frontend, api, worker (+ optional local postgres/redis)
+├── Makefile                      # Shortcuts: make dev, make dev-local, make test, make build
+├── render.yaml                   # Render blueprint for api + worker containers
+├── .env.example                  # Root environment template
+├── docs/
+│   ├── HLD.md                    # High-Level Design & architecture reference
+│   └── api.md                    # REST API endpoint specifications
+├── frontend/
+│   ├── Dockerfile                # Multi-stage Node 20 build -> Nginx 1.27 runtime
+│   ├── nginx.conf                # SPA routing + /api/ & /health proxy to api:8000
+│   ├── package.json
+│   └── src/
+│       ├── api/                  # Axios clients (auth, booking, clinics, contact, patients, upload, etc.)
+│       ├── components/           # Layout, Sidebar, Header, GuestBanner, GuestAuthModal, blocks/
+│       ├── context/              # GuestModeContext
+│       ├── data/                 # Demo sandbox data
+│       ├── pages/                # Landing, Login, Onboarding, Dashboard, Upload, Patients, Reminders, Billing, Settings, Admin
+│       └── store/                # Zustand authStore & tenantStore
+├── services/                     # Unified Backend (API + Celery Worker + Alembic + Tests)
+│   ├── Dockerfile                # Multi-stage Python 3.11-slim image (non-root appuser)
+│   ├── requirements.txt
+│   ├── alembic.ini & alembic/    # Database migrations
+│   ├── pytest.ini
+│   ├── scripts/                  # seed_db.py, reencrypt_patients.py
+│   ├── tests/                    # Pytest unit & integration suite (73 tests + test_e2e.py)
+│   └── app/
+│       ├── main.py               # FastAPI app, middleware chain, lifespan, health checks
+│       ├── agents/               # LangGraph graphs, nodes, state, ExcelAgent, OcrAgent
+│       ├── core/                 # config, database, security, cache, storage, pdf_generator, integrations/
+│       ├── features/             # admin, appointments, audit, auth, billing, booking, clinics, contact, dashboard, patients, reminders, upload, webhooks
+│       ├── languages/            # English, Hindi, Tamil, Marathi, Bengali templates
+│       ├── middleware/           # Auth, rate limiter, security headers, timeout, audit, error handler
+│       ├── scheduler/            # APScheduler jobs + Redis distributed lock
+│       ├── specialty/            # Specialty timing/message rules + CustomSpecialty
+│       └── worker/               # Celery app + async background tasks
+└── supabase/
+    └── migrations/               # Initial SQL schema reference
+```
+
+---
+
+## Quick Start with Docker
+
+### Prerequisites
+- **Docker & Docker Compose** (only requirement for the containerized stack)
+- An `.env` file copied from `.env.example` (external API keys are optional; the app degrades gracefully for demo/development)
+
+### 1. Run the Full Stack (`frontend` + `api` + `worker`)
+
 ```bash
-cd services/fastapi
+# 1. Configure environment variables
+cp .env.example .env
 
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
+# 2. Build and start frontend, API, and Celery worker
+docker compose up --build
+```
 
-# Install dependencies
+Once running:
+- **Frontend**: [http://localhost:5173](http://localhost:5173)
+- **Backend API**: [http://localhost:8000](http://localhost:8000)
+- **Interactive API Docs (Swagger)**: [http://localhost:8000/docs](http://localhost:8000/docs) (enabled when `ENVIRONMENT != production`)
+
+### 2. Optional Self-Contained Local Postgres + Redis
+
+If you do not want to connect to external Supabase/Upstash instances, start the `local` profile:
+
+```bash
+docker compose --profile local up --build
+```
+
+Update `DATABASE_URL` and `UPSTASH_REDIS_URL` in `.env` to point at `postgres:5432` and `redis:6379`, then run migrations and seed demo accounts:
+
+```bash
+docker compose exec api alembic upgrade head
+docker compose exec api python -m scripts.seed_db
+```
+
+### 3. Useful `Makefile` Commands
+
+```bash
+make build         # Build frontend, api, and worker images
+make dev           # Start api, worker, and frontend
+make dev-local     # Start stack including local postgres & redis containers
+make test          # Run the backend pytest suite inside the api container
+make migrate       # Run Alembic migrations inside the api container
+make logs          # Follow all container logs
+make clean         # Stop containers and remove volumes
+```
+
+---
+
+## Manual Local Setup (Without Docker)
+
+**Backend (`services/`)**:
+```bash
+cd services
+python3 -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-
-# Copy environment file
-cp ../../.env.example ../../.env
-# Edit .env with your credentials
-
-# Run migrations
 alembic upgrade head
-
-# Start server
+python -m scripts.seed_db
 uvicorn app.main:app --reload --port 8000
 ```
 
-**Frontend**:
+**Celery Worker** (optional, separate terminal):
+```bash
+cd services
+source venv/bin/activate
+celery -A app.worker.celery_app worker --loglevel=info -Q careremind
+```
+
+**Frontend (`frontend/`)**:
 ```bash
 cd frontend
-
-# Install dependencies
 npm install
-
-# Copy environment file
 cp .env.example .env.local
-# Edit .env.local with API URL
-
-# Start dev server
 npm run dev
 ```
 
-**Celery Worker** (optional, for background jobs):
-```bash
-cd services/fastapi
-celery -A app.worker.celery_app worker --loglevel=info
-```
-
 ---
 
-## 🏗️ Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                     CAREREMIND SYSTEM                        │
-├─────────────────────────────────────────────────────────────┤
-│                                                              │
-│  ┌──────────────┐         ┌──────────────────────────────┐ │
-│  │   React      │◄────────┤   FastAPI Backend            │ │
-│  │   Frontend   │  HTTPS  │   (Async + APScheduler)      │ │
-│  │   (Vite)     │         │                              │ │
-│  └──────────────┘         └──────────┬───────────────────┘ │
-│                                       │                      │
-│                    ┌──────────────────┼──────────────┐      │
-│                    │                  │              │      │
-│            ┌───────▼────┐  ┌──────────▼──────┐  ┌───▼────┐│
-│            │ PostgreSQL │  │    Redis        │  │Supabase││
-│            │ (Supabase) │  │ (Cache/Queue)   │  │(Storage││
-│            └────────────┘  └─────────────────┘  └────────┘│
-│                                                              │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │         CELERY WORKERS (Background Jobs)             │  │
-│  └──────────────────────────────────────────────────────┘  │
-│                                                              │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │  EXTERNAL: WhatsApp │ SMS │ Razorpay │ OpenAI       │  │
-│  └──────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-```
-
-**Architecture Style**: Modular Monolith (single codebase, multiple containers)
-
----
-
-## 📚 Documentation
-
-Comprehensive documentation available in `/docs`:
-
-- **[HLD.md](docs/HLD.md)**: High-Level Design (system overview, data flows, C4 diagrams)
-- **[LLD.md](docs/LLD.md)**: Low-Level Design (database schema, API endpoints, algorithms)
-- **[system-architecture.md](docs/system-architecture.md)**: Detailed architecture (flows, integrations, security)
-- **[deployment.md](docs/deployment.md)**: Deployment guide (Render, Vercel, environment setup)
-- **[cost-scaling-analysis.md](docs/cost-scaling-analysis.md)**: Cost analysis & scaling strategy
-
----
-
-## 🔑 Environment Variables
-
-Required variables (see `.env.example` for complete list):
+## Testing & Linting
 
 ```bash
-# Database
-DATABASE_URL=postgresql+asyncpg://...
-SUPABASE_URL=https://...
-SUPABASE_KEY=...
+# Run unit & integration tests inside Docker (SQLite test DB)
+make test
 
-# Cache & Queue
-REDIS_URL=redis://...
+# Or run locally inside services/
+cd services
+TESTING=true python -m pytest tests/ --ignore=tests/test_e2e.py -q
 
-# Authentication
-JWT_SECRET_KEY=...
-FIELD_ENCRYPTION_KEY=...
+# Backend formatting & lint (matches CI)
+cd services
+ruff format --check app/
+ruff check app/ --ignore E501,F401
 
-# Optional (for full features)
-META_WHATSAPP_TOKEN=...
-FAST2SMS_API_KEY=...
-OPENAI_API_KEY=...
-RAZORPAY_KEY_ID=...
-```
-
-Generate encryption key:
-```bash
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# Frontend type-check & production build
+cd frontend
+npm run lint
+npm run build
 ```
 
 ---
 
-## 🧪 Testing
+## License
 
-```bash
-cd services/fastapi
-
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=app --cov-report=html
-
-# Run specific test file
-pytest tests/test_auth.py -v
-```
-
----
-
-## 📊 Project Structure
-
-```
-careremind/
-├── services/
-│   └── fastapi/              # Backend API
-│       ├── app/
-│       │   ├── agents/       # LangGraph AI workflows
-│       │   ├── core/         # Security, database, config
-│       │   ├── features/     # Feature modules (auth, patients, etc.)
-│       │   ├── scheduler/    # APScheduler jobs
-│       │   └── worker/       # Celery tasks
-│       ├── alembic/          # Database migrations
-│       └── tests/            # Unit & integration tests
-├── frontend/                 # React frontend
-│   ├── src/
-│   │   ├── api/              # API client
-│   │   ├── components/       # React components
-│   │   ├── pages/            # Page components
-│   │   └── store/            # Zustand state
-│   └── dist/                 # Build output
-├── docs/                     # Documentation
-├── scripts/                  # Setup scripts
-├── docker-compose.yml        # Development setup
-└── .env.example              # Environment template
-```
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome! Please follow these steps:
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
----
-
-## 📝 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
----
-
-## 👨‍💻 Author
-
-**Sayan Dey**
-
-- LinkedIn: [linkedin.com/in/yourusername](https://linkedin.com/in/yourusername)
-- GitHub: [@yourusername](https://github.com/yourusername)
-- Email: your.email@example.com
-
----
-
-## 🙏 Acknowledgments
-
-- [FastAPI](https://fastapi.tiangolo.com/) - Modern Python web framework
-- [LangGraph](https://github.com/langchain-ai/langgraph) - AI workflow orchestration
-- [Supabase](https://supabase.com/) - Open-source Firebase alternative
-- [Render](https://render.com/) - Cloud hosting platform
-- [Vercel](https://vercel.com/) - Frontend deployment platform
-
----
-
-## 📈 Roadmap
-
-- [ ] Multi-language support (Hindi, Tamil, Telugu)
-- [ ] Voice reminders via phone calls
-- [ ] Patient mobile app (React Native)
-- [ ] Analytics dashboard with charts
-- [ ] Integration with clinic management systems
-- [ ] Automated follow-up surveys
-- [ ] Prescription reminders
-
----
-
-## 💡 Support
-
-If you find this project helpful, please ⭐ star the repository!
-
-For issues or questions, please [open an issue](https://github.com/yourusername/careremind/issues).
-
----
-
-**Made with ❤️ for Indian healthcare**
+This project is licensed under the MIT License.

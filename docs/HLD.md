@@ -39,7 +39,7 @@ Indian clinics struggle with patient no-shows and manual reminder management. Do
 ## 3. Architecture Paradigm: Why Modular Monolith Over Microservices?
 
 ### Decision: Modular Monolith
-The system is built as a **modular monolith**. It uses a single codebase (`services/fastapi/` for backend, `frontend/` for frontend) but can run as multiple containers (API server, Celery workers) in production.
+The system is built as a **modular monolith**. It uses a single codebase (`services/` for backend, `frontend/` for frontend) but can run as multiple containers (API server, Celery workers) in production.
 
 ```
                   ┌─────────────────┐
@@ -103,9 +103,8 @@ careremind/
 │       ├── context/           # React contexts (Auth, GuestModeContext)
 │       ├── pages/             # App Pages (Dashboard, Settings, Billing, Patients)
 │       └── store/             # Zustand global state (Auth state)
-└── services/
-    └── fastapi/               # Unified Backend codebase
-        └── app/
+└── services/                  # Unified Backend codebase
+    └── app/
             ├── agents/        # LangGraph state machines & worker nodes
             ├── core/          # Configuration, Database engine, Integrations
             ├── features/      # Modular business features (CRUD routers, models, services)
@@ -521,12 +520,12 @@ services:
     ports:
       - "6379:6379"
   api:
-    build: ./services/fastapi
+    build: ./services
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     ports:
       - "8000:8000"
   worker:
-    build: ./services/fastapi
+    build: ./services
     command: celery -A app.worker.celery_app worker --loglevel=info
 ```
 
