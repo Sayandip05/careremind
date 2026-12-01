@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ArrowRightIcon, CheckIcon } from "@radix-ui/react-icons";
@@ -33,6 +34,7 @@ interface PricingSectionProps {
 
 function PricingSection({ tiers, className }: PricingSectionProps) {
   const [isYearly, setIsYearly] = useState(false);
+  const navigate = useNavigate();
 
   const buttonStyles = {
     default: cn(
@@ -191,6 +193,8 @@ function PricingSection({ tiers, className }: PricingSectionProps) {
 
               <div className="p-8 pt-0 mt-auto">
                 <Button
+                  type="button"
+                  onClick={() => navigate("/login")}
                   className={cn(
                     "w-full relative transition-all duration-300",
                     tier.highlight

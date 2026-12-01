@@ -20,6 +20,7 @@ import {
   BarChart3,
 } from "lucide-react";
 import { useState, useEffect } from "react";
+import { contactApi } from "@/api/contact";
 import { PricingSectionDemo } from "@/components/blocks/pricing-section-demo";
 import { FooterDemo } from "@/components/blocks/footer-demo";
 import { QnASection } from "@/components/blocks/qna-section";
@@ -28,6 +29,50 @@ import { AvatarDemo } from "@/components/ui/avatar-demo";
 
 export default function Landing() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [contactMessage, setContactMessage] = useState("");
+  const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [contactFeedback, setContactFeedback] = useState("");
+
+  const handleContactSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
+    if (fullName.length < 2) {
+      setContactStatus("error");
+      setContactFeedback("Please enter your name.");
+      return;
+    }
+    if (contactMessage.trim().length < 10) {
+      setContactStatus("error");
+      setContactFeedback("Please enter a message of at least 10 characters.");
+      return;
+    }
+    setContactStatus("sending");
+    setContactFeedback("");
+    try {
+      const res = await contactApi.submit({
+        name: fullName,
+        email: contactEmail.trim(),
+        subject: `Clinic inquiry from ${fullName}`,
+        message: contactMessage.trim(),
+      });
+      setContactStatus("sent");
+      setContactFeedback(
+        res.data?.message || "Thank you for reaching out! We'll get back to you within 24 hours."
+      );
+      setFirstName("");
+      setLastName("");
+      setContactEmail("");
+      setContactMessage("");
+    } catch (err: any) {
+      setContactStatus("error");
+      setContactFeedback(
+        err.response?.data?.detail || "Failed to send message. Please try again."
+      );
+    }
+  };
 
   return (
     <div className="bg-gradient-to-b from-[#e6ffe6] to-[#f0fff0] text-slate-900 font-display min-h-screen flex flex-col relative overflow-hidden transition-colors duration-300">
@@ -825,7 +870,7 @@ export default function Landing() {
             Ready to reduce no-shows and automate your reminders? Send us a
             message and we'll get back to you within 24 hours.
           </p>
-          <form className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
+          <form onSubmit={handleContactSubmit} className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
               <div className="text-left">
                 <label className="block text-sm font-medium text-slate-700 mb-2">
@@ -833,6 +878,9 @@ export default function Landing() {
                 </label>
                 <input
                   type="text"
+                  required
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
                   className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all"
                   placeholder="John"
                 />
@@ -843,6 +891,8 @@ export default function Landing() {
                 </label>
                 <input
                   type="text"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
                   className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all"
                   placeholder="Doe"
                 />
@@ -854,25 +904,51 @@ export default function Landing() {
               </label>
               <input
                 type="email"
+                required
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
                 className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all"
                 placeholder="john@clinic.com"
               />
             </div>
-            <div className="text-left mb-8">
+            <div className="text-left mb-6">
               <label className="block text-sm font-medium text-slate-700 mb-2">
                 Message
               </label>
               <textarea
                 rows={4}
+                required
+                minLength={10}
+                value={contactMessage}
+                onChange={(e) => setContactMessage(e.target.value)}
                 className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-all"
                 placeholder="How can we help you?"
               ></textarea>
             </div>
+            {contactFeedback && (
+              <div
+                className={`mb-6 rounded-lg px-4 py-3 text-sm text-left ${
+                  contactStatus === "sent"
+                    ? "bg-green-50 text-green-700 border border-green-200"
+                    : "bg-red-50 text-red-700 border border-red-200"
+                }`}
+              >
+                {contactFeedback}
+              </div>
+            )}
             <button
-              type="button"
-              className="w-full flex justify-center py-3 px-4 border border-transparent rounded-xl shadow-sm text-base font-semibold text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition-colors"
+              type="submit"
+              disabled={contactStatus === "sending"}
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 border border-transparent rounded-xl shadow-sm text-base font-semibold text-white bg-green-600 hover:bg-green-700 disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition-colors"
             >
-              Send Message
+              {contactStatus === "sending" ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Sending...
+                </>
+              ) : (
+                "Send Message"
+              )}
             </button>
           </form>
         </div>
